@@ -19,6 +19,7 @@ class FlywayTasksMigrationInitializer(
       .dataSource(tasksDataSource)
       .load()
       .apply {
+        repair()
         migrate()
       }
   }
