@@ -30,6 +30,8 @@ komga:
     pragmas:
       synchronous: NORMAL
   jdbc-session-enabled: true
+  thumbnail-generation:
+    disk-directory: \${komga.config-dir}/thumbnails
 
 spring:
   session:

@@ -22,6 +22,7 @@ import org.gotson.komga.domain.model.ThumbnailSeriesCollection
 import org.gotson.komga.domain.persistence.SeriesCollectionRepository
 import org.gotson.komga.domain.persistence.ThumbnailSeriesCollectionRepository
 import org.gotson.komga.domain.service.SeriesCollectionLifecycle
+import org.gotson.komga.domain.service.ThumbnailLifecycle
 import org.gotson.komga.infrastructure.image.ImageAnalyzer
 import org.gotson.komga.infrastructure.mediacontainer.ContentDetector
 import org.gotson.komga.infrastructure.openapi.AuthorsAsQueryParam
@@ -76,6 +77,7 @@ class SeriesCollectionController(
   private val imageAnalyzer: ImageAnalyzer,
   private val thumbnailSeriesCollectionRepository: ThumbnailSeriesCollectionRepository,
   private val eventPublisher: ApplicationEventPublisher,
+  private val thumbnailLifecycle: ThumbnailLifecycle,
 ) {
   @Operation(summary = "List collections", tags = [OpenApiConfiguration.TagNames.COLLECTIONS])
   @PageableAsQueryParam
@@ -127,11 +129,11 @@ class SeriesCollectionController(
     @AuthenticationPrincipal principal: KomgaPrincipal?,
     @PathVariable id: String,
   ): ResponseEntity<ByteArray> {
-    collectionRepository.findByIdOrNull(id, SearchContext(principal.user))?.let {
+    collectionRepository.findByIdOrNull(id, SearchContext(principal?.user))?.let {
       return ResponseEntity
         .ok()
         .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate())
-        .body(collectionLifecycle.getThumbnailBytes(it, principal.user.id))
+        .body(collectionLifecycle.getThumbnailBytes(it, principal?.user?.id))
     } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
   }
 
@@ -146,7 +148,7 @@ class SeriesCollectionController(
     collectionRepository.findByIdOrNull(id, SearchContext(principal.user))?.let { collection ->
       thumbnailSeriesCollectionRepository.findByIdOrNull(thumbnailId)?.let { poster ->
         if (poster.collectionId != collection.id) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
-        return poster.thumbnail
+        return poster.thumbnail ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
       } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
     } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
   }
@@ -177,18 +179,34 @@ class SeriesCollectionController(
       if (!contentDetector.isImage(mediaType))
         throw ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
 
-      return collectionLifecycle
-        .addThumbnail(
-          ThumbnailSeriesCollection(
-            collectionId = collection.id,
-            thumbnail = file.bytes,
-            type = ThumbnailSeriesCollection.Type.USER_UPLOADED,
-            selected = selected,
-            fileSize = file.bytes.size.toLong(),
-            mediaType = mediaType,
-            dimension = imageAnalyzer.getDimension(file.inputStream.buffered()) ?: Dimension(0, 0),
-          ),
-        ).toDto()
+      val seriesCollectThumbUrl =
+        thumbnailLifecycle
+          .saveThumbnailToDiskIfDiskMode(
+            file.bytes,
+            collection.id,
+            ThumbnailLifecycle.Type.SERIES_COLLECTION,
+          )
+      var thumbSeriesCollect =
+        ThumbnailSeriesCollection(
+          collectionId = collection.id,
+          thumbnail = file.bytes,
+          type = ThumbnailSeriesCollection.Type.USER_UPLOADED,
+          selected = selected,
+          fileSize = file.bytes.size.toLong(),
+          mediaType = mediaType,
+          dimension = imageAnalyzer.getDimension(file.inputStream.buffered()) ?: Dimension(0, 0),
+        )
+
+      if (seriesCollectThumbUrl != null) {
+        thumbSeriesCollect =
+          thumbSeriesCollect.copy(
+            id = seriesCollectThumbUrl.id,
+            thumbnail = null,
+            url = seriesCollectThumbUrl.url.toURL(),
+          )
+      }
+
+      return collectionLifecycle.addThumbnail(thumbSeriesCollect).toDto()
     } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
   }
 

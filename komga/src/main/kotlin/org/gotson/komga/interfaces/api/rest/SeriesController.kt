@@ -42,6 +42,7 @@ import org.gotson.komga.domain.persistence.SeriesRepository
 import org.gotson.komga.domain.persistence.ThumbnailSeriesRepository
 import org.gotson.komga.domain.service.BookLifecycle
 import org.gotson.komga.domain.service.SeriesLifecycle
+import org.gotson.komga.domain.service.ThumbnailLifecycle
 import org.gotson.komga.infrastructure.image.ImageAnalyzer
 import org.gotson.komga.infrastructure.mediacontainer.ContentDetector
 import org.gotson.komga.infrastructure.openapi.AuthorsAsQueryParam
@@ -119,6 +120,7 @@ class SeriesController(
   private val eventPublisher: ApplicationEventPublisher,
   private val contentDetector: ContentDetector,
   private val imageAnalyzer: ImageAnalyzer,
+  private val thumbnailLifecycle: ThumbnailLifecycle,
   private val thumbnailsSeriesRepository: ThumbnailSeriesRepository,
   private val contentRestrictionChecker: ContentRestrictionChecker,
 ) {
@@ -529,16 +531,35 @@ class SeriesController(
     if (!contentDetector.isImage(mediaType))
       throw ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
 
+    val seriesThumb =
+      thumbnailLifecycle
+        .saveThumbnailToDiskIfDiskMode(
+          file.bytes,
+          series.id,
+          ThumbnailLifecycle.Type.SERIES,
+        )
+    var thumbSeries =
+      ThumbnailSeries(
+        seriesId = series.id,
+        thumbnail = file.bytes,
+        type = ThumbnailSeries.Type.USER_UPLOADED,
+        fileSize = file.bytes.size.toLong(),
+        mediaType = mediaType,
+        dimension = imageAnalyzer.getDimension(file.inputStream.buffered()) ?: Dimension(0, 0),
+      )
+
+    if (seriesThumb != null) {
+      thumbSeries =
+        thumbSeries.copy(
+          id = seriesThumb.id,
+          thumbnail = null,
+          url = seriesThumb.url.toURL(),
+        )
+    }
+
     return seriesLifecycle
       .addThumbnailForSeries(
-        ThumbnailSeries(
-          seriesId = series.id,
-          thumbnail = file.bytes,
-          type = ThumbnailSeries.Type.USER_UPLOADED,
-          fileSize = file.bytes.size.toLong(),
-          mediaType = mediaType,
-          dimension = imageAnalyzer.getDimension(file.inputStream.buffered()) ?: Dimension(0, 0),
-        ),
+        thumbSeries,
         if (selected) MarkSelectedPreference.YES else MarkSelectedPreference.NO,
       ).toDto()
   }
@@ -843,16 +864,17 @@ class SeriesController(
             file.inputStream.transferTo(responseStream)
           }
 
-        ResponseEntity.ok()
+        ResponseEntity
+          .ok()
           .headers(
             HttpHeaders().apply {
               contentDisposition =
-                ContentDisposition.builder("attachment")
+                ContentDisposition
+                  .builder("attachment")
                   .filename(file.filename, UTF_8)
                   .build()
             },
-          )
-          .contentType(getMediaTypeOrDefault(media.mediaType))
+          ).contentType(getMediaTypeOrDefault(media.mediaType))
           .body(streamingResponse)
       } else {
         val streamingResponse =
@@ -878,16 +900,17 @@ class SeriesController(
             }
           }
 
-        ResponseEntity.ok()
+        ResponseEntity
+          .ok()
           .headers(
             HttpHeaders().apply {
               contentDisposition =
-                ContentDisposition.builder("attachment")
+                ContentDisposition
+                  .builder("attachment")
                   .filename(seriesMetadataRepository.findById(seriesId).title + ".zip", UTF_8)
                   .build()
             },
-          )
-          .contentType(MediaType.parseMediaType(ZIP.type))
+          ).contentType(MediaType.parseMediaType(ZIP.type))
           .body(streamingResponse)
       }
 
