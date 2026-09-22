@@ -153,6 +153,7 @@ class ReadListController(
     @AuthenticationPrincipal principal: KomgaPrincipal?,
     @PathVariable id: String,
   ): ResponseEntity<ByteArray> {
+    // this route is public, so principal can be null
     readListRepository.findByIdOrNull(id, SearchContext(principal?.user))?.let {
       return ResponseEntity
         .ok()
