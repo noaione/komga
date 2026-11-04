@@ -23,11 +23,11 @@
       "description": "Local development server",
       "variables": {
         "port": {
-          "default": "25600",
           "enum": [
             "8080",
             "25600"
-          ]
+          ],
+          "default": "25600"
         }
       }
     }
